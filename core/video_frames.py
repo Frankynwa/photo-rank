@@ -105,10 +105,16 @@ def _filter_batch(candidate_paths: list[Path], kept: list[tuple[Path, object, fl
             }
         except Exception as e:
             logger.debug(f"人脸批分析失败: {e}")
+        # 本批只与已通过闭眼检测的帧比较，避免闭眼帧挤掉后续可用画面。
+        batch_hashes = []
         for p, h, sharpness, overall in dedup:
             if blink_map.get(Path(p).name):
                 stats["blink"] += 1
                 continue
+            if any(abs(int(h - old_h)) < HAMMING_THRESHOLD for old_h in batch_hashes):
+                stats["dup"] += 1
+                continue
+            batch_hashes.append(h)
             kept.append((p, h, sharpness, overall))
 
 
@@ -240,8 +246,11 @@ def extract_quality_frames(
                     frame_idx = int(fpath.stem.split("_")[1])
                 except (IndexError, ValueError):
                     frame_idx = (i - 1) * step
-                ts = round(frame_idx / fps, 2)
-                dst = out_dir / f"{video_path.stem}_{sig}_t{int(round(ts)):03d}.jpg"
+                # 亚秒采样不能把多帧写进同一个整秒文件。保留 _t000 等整秒命名，
+                # 使清单缺失时仍可用 float 从文件名还原时间戳。
+                ts = round(frame_idx / fps, 6)
+                stamp = f"{ts:010.6f}".rstrip("0").rstrip(".")
+                dst = out_dir / f"{video_path.stem}_{sig}_t{stamp}.jpg"
                 shutil.copy2(fpath, dst)
                 saved.append(dst.name)
                 manifest_entries.append({

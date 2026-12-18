@@ -4,7 +4,8 @@ import logging
 import os
 import re
 import shutil
-from bisect import bisect_left as _bisect_left, bisect_right as _bisect_right
+from bisect import bisect_left as _bisect_left
+from bisect import bisect_right as _bisect_right
 from collections import Counter
 from datetime import datetime
 from pathlib import Path

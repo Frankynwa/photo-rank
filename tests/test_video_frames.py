@@ -1,5 +1,6 @@
 """视频帧提取与本地快筛测试 — OpenCV 合成视频，不依赖真实视频文件"""
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import cv2
@@ -65,6 +66,8 @@ class TestExtractQualityFrames:
         assert stats["kept"] >= 1, "清晰帧应至少保留 1 帧"
         assert stats["blurry"] <= 4, "相对淘汰只淘汰最低 30% 左右"
         assert len(stats["saved"]) == stats["kept"]
+        assert len(set(stats["saved"])) == stats["kept"], "同一秒内的不同帧不能覆盖彼此"
+        assert len(list(out.glob("*.jpg"))) == stats["kept"]
         # 落盘文件存在，命名含时间戳（t{秒}）
         for name in stats["saved"]:
             assert (out / name).exists()
@@ -77,6 +80,8 @@ class TestExtractQualityFrames:
         assert len(manifest) == stats["kept"]
         for entry in manifest:
             assert entry["filename"] in stats["saved"]
+            stamp = Path(entry["filename"]).stem.rsplit("_t", 1)[1]
+            assert float(stamp) == entry["timestamp"]
             assert entry["source_video"] == "clear.mp4"
             assert entry["timestamp"] >= 0
             assert "sharpness" in entry and "overall" in entry
@@ -112,6 +117,21 @@ class TestExtractQualityFrames:
 
         assert stats["dup"] == 1, "相同帧应被去重"
         assert len(kept) == 1, "去重后 kept 不应增加"
+
+    def test_same_batch_duplicates(self, tmp_path: Path):
+        """同一批中的相同画面只保留第一张通过闭眼检测的图。"""
+        paths = [tmp_path / f"{i}.jpg" for i in range(3)]
+        frame = _clear_frame(seed=7)
+        for path in paths:
+            assert cv2.imwrite(str(path), frame)
+        stats = {"blurry": 0, "dup": 0, "blink": 0, "failed": 0}
+        kept = []
+        blink = SimpleNamespace(path=paths[0], has_face=True, blink_detected=True)
+        with patch("core.video_frames.analyze_faces", return_value=[blink]):
+            _filter_batch(paths, kept, stats)
+        assert [entry[0] for entry in kept] == [paths[1]]
+        assert stats["blink"] == 1
+        assert stats["dup"] == 1
 
     def test_mixed_blurry_and_clear(self, tmp_path: Path):
         """模糊帧淘汰、清晰帧保留，互不干扰"""
